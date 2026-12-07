@@ -63,6 +63,7 @@ def render_video(
     queue_size=16,
     progress_callback=None,
     output_size=None,
+    scale_width=None,
 ):
     """
     Render a video by applying a frame transformation and encoding with NVENC.
@@ -93,6 +94,10 @@ def render_video(
         output_size (tuple[int, int] | None, optional):
             Expected rendered-frame size as ``(width, height)``. None keeps
             the source video resolution.
+        scale_width (int | None, optional):
+            Scale the encoded video to this width inside FFmpeg while keeping
+            the rendered-frame aspect ratio. This avoids a second preview
+            transcode. None keeps the rendered-frame size.
 
     Returns:
         dict:
@@ -132,29 +137,58 @@ def render_video(
     if output_width <= 0 or output_height <= 0:
         raise ValueError(f"Invalid output size: {output_width}x{output_height}")
 
+    encoded_width = output_width
+    encoded_height = output_height
+    if scale_width is not None:
+        if scale_width < 120:
+            raise ValueError("scale_width must be at least 120 pixels")
+
+        encoded_width = min(int(scale_width), output_width)
+        encoded_width -= encoded_width % 2
+        encoded_height = round(output_height * encoded_width / output_width)
+        encoded_height -= encoded_height % 2
+        encoded_height = max(2, encoded_height)
+
+    video_filter = [
+        "-vf",
+        (
+            f"scale={encoded_width}:{encoded_height}:"
+            "flags=lanczos:in_range=full:out_range=limited:"
+            "out_color_matrix=bt709,format=yuv420p"
+        ),
+    ]
+
     total_frames = end_frame - start_frame
     frame_queue = queue.Queue(maxsize=queue_size)
     encode_queue = queue.Queue(maxsize=queue_size)
     errors = queue.Queue()
     stop = object()
 
+    ffmpeg_command = [
+        "ffmpeg",
+        "-y",
+        "-loglevel", "error",
+        "-f", "rawvideo",
+        "-pix_fmt", "bgr24",
+        "-s", f"{output_width}x{output_height}",
+        "-r", str(fps),
+        "-i", "-",
+        "-an",
+        *video_filter,
+        "-c:v", "h264_nvenc",
+        "-preset", preset,
+        "-cq", str(quality),
+        "-pix_fmt", "yuv420p",
+        "-color_range", "tv",
+        "-colorspace", "bt709",
+        "-color_primaries", "bt709",
+        "-color_trc", "bt709",
+        "-movflags", "+faststart",
+        str(output_video),
+    ]
+
     ffmpeg = subprocess.Popen(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel", "error",
-            "-f", "rawvideo",
-            "-pix_fmt", "bgr24",
-            "-s", f"{output_width}x{output_height}",
-            "-r", str(fps),
-            "-i", "-",
-            "-an",
-            "-c:v", "h264_nvenc",
-            "-preset", preset,
-            "-cq", str(quality),
-            "-pix_fmt", "yuv420p",
-            str(output_video),
-        ],
+        ffmpeg_command,
         stdin=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -194,7 +228,12 @@ def render_video(
                 if not frame.flags.c_contiguous:
                     frame = np.ascontiguousarray(frame)
 
-                ffmpeg.stdin.write(memoryview(frame))
+                frame_bytes = memoryview(frame).cast("B")
+                while frame_bytes:
+                    written = ffmpeg.stdin.write(frame_bytes)
+                    if written is None or written <= 0:
+                        raise RuntimeError("FFmpeg raw-video pipe stopped accepting data")
+                    frame_bytes = frame_bytes[written:]
         except Exception as exc:
             errors.put(exc)
         finally:
@@ -263,6 +302,6 @@ def render_video(
         "frames": rendered_frames,
         "fps": fps,
         "duration_seconds": rendered_frames / fps,
-        "width": output_width,
-        "height": output_height,
+        "width": encoded_width,
+        "height": encoded_height,
     }

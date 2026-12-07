@@ -11,7 +11,22 @@ from .identity import (
     smooth_identity_anchors,
     split_track_identity_anchors,
 )
-from .io import create_browser_preview, ffmpeg_available, inspect_video, read_nth_frame
+from .io import (
+    create_browser_preview,
+    ffmpeg_available,
+    inspect_video,
+    prepare_opencv_video,
+    probe_video_color,
+    read_nth_frame,
+    video_is_hdr,
+)
+from .manual_corrections import (
+    CORRECTION_SCHEMA_VERSION,
+    SUPPORTED_CORRECTION_TYPES,
+    build_corrected_target_frames,
+    filter_manual_corrections,
+    load_manual_corrections,
+)
 from .scene_detection import (
     SceneCut,
     build_scene_records,
@@ -66,7 +81,15 @@ __all__ = [
     "create_browser_preview",
     "ffmpeg_available",
     "inspect_video",
+    "prepare_opencv_video",
+    "probe_video_color",
     "read_nth_frame",
+    "video_is_hdr",
+    "CORRECTION_SCHEMA_VERSION",
+    "SUPPORTED_CORRECTION_TYPES",
+    "build_corrected_target_frames",
+    "filter_manual_corrections",
+    "load_manual_corrections",
     "SceneCut",
     "SceneRecord",
     "build_scene_records",
