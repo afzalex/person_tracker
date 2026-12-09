@@ -591,10 +591,14 @@ def create_selected_scene_review_video(
     output_path: str | Path,
     *,
     review_start_frame: int | None = None,
+    width: int | None = None,
     quality: int = 32,
     progress_callback: Callable[[float, float], None] | None = None,
 ) -> Path:
     """Create a compact video containing only enabled review-video scenes."""
+
+    if width is not None and width < 160:
+        raise ValueError("width must be at least 160 pixels")
 
     if not scenes:
         raise ValueError("At least one scene is required")
@@ -650,6 +654,28 @@ def create_selected_scene_review_video(
     )
     selected_duration = selected_frame_count / fps
 
+    subtitle_path = output.with_suffix(".srt")
+    subtitle_lines: list[str] = []
+    selected_time = 0.0
+
+    for subtitle_index, scene in enumerate(selected_scenes, start=1):
+        scene_duration = scene.frame_count / fps
+        subtitle_lines.extend([
+            str(subtitle_index),
+            f"{_subtitle_timestamp(selected_time)} --> "
+            f"{_subtitle_timestamp(selected_time + scene_duration)}",
+            f"{{\\an8}}Scene {scene.scene_index + 1:06d} | "
+            f"{scene.start_seconds:.2f}s–{scene.end_seconds:.2f}s | "
+            f"{scene.duration_seconds:.2f}s",
+            "",
+        ])
+        selected_time += scene_duration
+
+    subtitle_path.write_text(
+        "\n".join(subtitle_lines),
+        encoding="utf-8",
+    )
+
     video_selection = "+".join(
         f"between(n\\,{range_start}\\,{range_end - 1})"
         for range_start, range_end in selected_frame_ranges
@@ -677,9 +703,19 @@ def create_selected_scene_review_video(
         and bool(probe.stdout.strip())
     )
 
-    filter_parts = [
+    video_filter = (
         f"[0:v]select={video_selection},"
-        f"setpts=N/({fps:.12f}*TB)[video]"
+        f"setpts=N/({fps:.12f}*TB)"
+    )
+
+    if width is not None:
+        video_filter += (
+            f",scale={width}:-2:force_original_aspect_ratio=decrease,"
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+        )
+
+    filter_parts = [
+        f"{video_filter}[video]"
     ]
 
     if has_audio:
